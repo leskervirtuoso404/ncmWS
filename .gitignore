@@ -22,3 +22,12 @@ Thumbs.db
 
 # 日志
 *.log
+
+/topbar.png
+/logo.png
+
+# 桌面应用的本地构建缓存与测试截图
+ncm-desktop/.builder-cache/
+ncm-desktop/.electron-cache/
+ncm-desktop/.userdata*/
+ncm-desktop/.pkg.png

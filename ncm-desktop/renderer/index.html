@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>网易云音频助手</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="titlebar">
+    <img class="topbar-logo" src="assets/topbar.png" alt="网易云音乐" />
+  </header>
+
+  <div class="layout">
+    <main class="main-col">
+      <section class="card input-card">
+        <div class="input-row">
+          <input id="urlInput" type="text" spellcheck="false"
+                 placeholder="粘贴网易云歌曲或歌单链接，如 https://music.163.com/#/playlist?id=697173945" />
+          <button id="pasteBtn" class="ghost">一键粘贴</button>
+          <button id="parseBtn" class="primary">解析</button>
+        </div>
+        <div id="inputHint" class="hint">支持歌曲链接（/#/song?id=）、歌单链接（/#/playlist?id=）或纯 song id</div>
+      </section>
+
+      <section class="card result-card">
+        <div class="result-head">
+          <label class="checkbox"><input type="checkbox" id="selectAll" checked /> 全选</label>
+          <span id="resultTitle" class="result-title">尚未解析链接</span>
+          <span id="selCount" class="sel-count"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th class="col-idx">#</th>
+                <th>歌曲名称</th>
+                <th>歌手</th>
+                <th>专辑</th>
+                <th class="col-dur">时长</th>
+                <th class="col-status">状态</th>
+              </tr>
+            </thead>
+            <tbody id="songBody">
+              <tr class="empty"><td colspan="6">粘贴链接后点击「解析」查看歌曲列表</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <aside class="side">
+      <div class="side-scroll">
+      <section class="card">
+        <h3>输出格式</h3>
+        <div class="switch-row">
+          <div>
+            <div class="label">转换为 MP3</div>
+            <div class="sub">关闭则保留原始 m4a 文件</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="convertSwitch" checked /><span></span></label>
+        </div>
+        <div class="field" id="bitrateField">
+          <label>MP3 码率</label>
+          <select id="bitrateSelect">
+            <option value="128">128 kbps</option>
+            <option value="192">192 kbps</option>
+            <option value="256">256 kbps</option>
+            <option value="320">320 kbps</option>
+          </select>
+        </div>
+        <div class="ffmpeg-box" id="ffmpegBox">
+          <div class="ffmpeg-state" id="ffmpegState">正在检测 ffmpeg ...</div>
+          <div class="ffmpeg-actions">
+            <button id="ffmpegDownloadBtn" class="ghost small">下载 ffmpeg</button>
+            <button id="ffmpegPickBtn" class="ghost small">选择路径</button>
+            <button id="ffmpegRecheckBtn" class="ghost small">重新检测</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card collapsible" id="namingCard">
+        <h3 class="card-head"><span>命名设置</span><span class="chevron">▾</span></h3>
+        <div class="collapsed-summary" id="namingSummary"></div>
+        <div class="card-body">
+          <div class="field">
+            <label>连接符</label>
+            <input id="connectorInput" type="text" value=" - " maxlength="6" />
+          </div>
+          <div class="field">
+            <label>信息段（拖动排序，勾选启用）</label>
+            <ul class="segment-list" id="segList"></ul>
+          </div>
+          <div class="name-preview">示例：<span id="namePreview">—</span></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3>歌曲信息</h3>
+        <div class="switch-row">
+          <div>
+            <div class="label">记录流派</div>
+            <div class="sub">抓取语种与歌曲类型写入 CSV</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="genreSwitch" checked /><span></span></label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3>爬取设置</h3>
+        <div class="grid-2">
+          <div class="field">
+            <label>音质</label>
+            <select id="levelSelect">
+              <option value="standard">标准</option>
+              <option value="higher">较高</option>
+              <option value="exhigh" selected>极高（m4a）</option>
+              <option value="lossless">无损</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>并发数</label>
+            <input id="concurrencyInput" type="number" min="1" max="4" value="2" />
+          </div>
+          <div class="field">
+            <label>失败重试</label>
+            <input id="retriesInput" type="number" min="0" max="3" value="1" />
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3>登录 Cookie</h3>
+        <textarea id="cookieInput" rows="4" spellcheck="false" placeholder="MUSIC_U=...; __csrf=..."></textarea>
+        <div class="cookie-actions">
+          <button id="cookieAutoBtn" class="ghost small">自动读取</button>
+          <button id="cookieImportBtn" class="ghost small">导入文件</button>
+          <button id="cookieCheckBtn" class="ghost small">检测登录</button>
+        </div>
+        <div id="cookieState" class="hint"></div>
+      </section>
+
+      <section class="card collapsible" id="convertCard">
+        <h3 class="card-head"><span>格式转换工具</span><span class="chevron">▾</span></h3>
+        <div class="collapsed-summary">m4a → mp3 单文件转换</div>
+        <div class="card-body">
+          <label class="checkbox"><input type="checkbox" id="replaceCheckbox" /> 转换后删除原 m4a 文件</label>
+          <button id="convertToolBtn" class="ghost full" style="margin-top:8px">选择 m4a 文件并转换</button>
+          <div id="convertLog" class="hint"></div>
+        </div>
+      </section>
+      </div>
+
+      <button id="startBtn" class="primary big full">开始爬取</button>
+    </aside>
+  </div>
+
+  <footer class="statusbar">
+    <span id="statusText">就绪</span>
+    <div class="progress"><div id="progressBar"></div></div>
+    <button id="cancelBtn" class="ghost small hidden">取消</button>
+  </footer>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="renderer.js"></script>
+</body>
+</html>

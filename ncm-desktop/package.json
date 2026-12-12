@@ -1,0 +1,42 @@
+{
+  "name": "ncm-desktop",
+  "version": "0.1.0",
+  "description": "网易云音乐歌曲/歌单爬取与音频转换桌面工具",
+  "main": "electron/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis zip"
+  },
+  "build": {
+    "appId": "com.lesker.ncmdesktop",
+    "productName": "网易云音频助手",
+    "artifactName": "ncm-desktop-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "release"
+    },
+    "electronDist": "node_modules/electron/dist",
+    "files": [
+      "electron/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis",
+        "zip"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "ncm-desktop-${version}-setup.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}
