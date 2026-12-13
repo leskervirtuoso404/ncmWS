@@ -1,6 +1,6 @@
 {
   "name": "ncm-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "网易云音乐歌曲/歌单爬取与音频转换桌面工具",
   "main": "electron/main.js",
   "private": true,
@@ -10,7 +10,7 @@
   },
   "build": {
     "appId": "com.lesker.ncmdesktop",
-    "productName": "网易云音频助手",
+    "productName": "网易云音频爬虫",
     "artifactName": "ncm-desktop-${version}-${arch}.${ext}",
     "directories": {
       "output": "release"

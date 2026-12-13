@@ -4,6 +4,8 @@ const { app, BrowserWindow, ipcMain, dialog, clipboard, Menu } = require('electr
 const fs = require('fs');
 const path = require('path');
 
+app.setName('网易云音频爬虫');
+
 const { NcmClient, parseInput, splitTags, tagsToEn, msToMmss } = require('./ncm');
 const { findFfmpeg, downloadFfmpeg, convert } = require('./ffmpeg');
 
@@ -16,6 +18,7 @@ const DEFAULT_SETTINGS = {
   concurrency: 2,
   retries: 1,
   ffmpegPath: '',
+  saveDir: '',
   naming: {
     connector: ' - ',
     segments: [
@@ -30,7 +33,7 @@ const DEFAULT_SETTINGS = {
 
 let win = null;
 let settings = { ...DEFAULT_SETTINGS };
-let crawlState = { cancelled: false };
+let crawlState = { cancelled: false, paused: false };
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 
@@ -92,6 +95,20 @@ function readProjectCookie() {
   return '';
 }
 
+/** 检测 Cookie 登录态，返回 { ok, message }。 */
+async function checkCookie(cookie) {
+  const client = new NcmClient(typeof cookie === 'string' ? cookie : settings.cookie);
+  if (!client.cookie) return { ok: false, message: '未填写 Cookie' };
+  try {
+    const info = await client.checkLogin();
+    return info.loggedIn
+      ? { ok: true, message: info.nickname ? `已登录：${info.nickname}` : '登录有效' }
+      : { ok: false, message: 'Cookie 失效' };
+  } catch (err) {
+    return { ok: false, message: `检测失败：${err.message}` };
+  }
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1240,
@@ -99,7 +116,7 @@ function createWindow() {
     minWidth: 1020,
     minHeight: 660,
     backgroundColor: '#f2f2f2',
-    title: '网易云音频助手',
+    title: '网易云音频爬虫',
     icon: path.join(__dirname, '..', 'assets', 'logo.png'),
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#242424', symbolColor: '#d8d8d8', height: 56 },
@@ -183,6 +200,8 @@ async function runPool(items, limit, worker) {
   const size = Math.max(1, Math.min(limit, items.length));
   await Promise.all(Array.from({ length: size }, async () => {
     for (;;) {
+      // 暂停时不再领取新任务，已在下载的歌曲会继续完成
+      while (crawlState.paused && !crawlState.cancelled) await sleep(200);
       if (crawlState.cancelled) return;
       const i = index++;
       if (i >= items.length) return;
@@ -208,7 +227,7 @@ async function handleCrawl(payload) {
   }
 
   fs.mkdirSync(dir, { recursive: true });
-  crawlState = { cancelled: false };
+  crawlState = { cancelled: false, paused: false };
 
   const ids = songs.map((s) => s.id);
   const details = await client.songDetail(ids);
@@ -217,19 +236,45 @@ async function handleCrawl(payload) {
   const rows = [];
   let done = 0;
   let failed = 0;
+  let cookieFailStreak = 0;
+  let cookieAborted = false;
 
   const send = (data) => win && !win.isDestroyed() && win.webContents.send('crawl:progress', data);
+
+  // 冷却 30s 的登录态探测：用于把「无音源」进一步区分为 Cookie 失效
+  let loginCheckedAt = 0;
+  let loginOk = true;
+  const verifyLogin = async () => {
+    if (Date.now() - loginCheckedAt < 30000) return loginOk;
+    try {
+      loginOk = (await client.checkLogin()).loggedIn;
+    } catch {
+      loginOk = false;
+    }
+    loginCheckedAt = Date.now();
+    return loginOk;
+  };
 
   const naming = options.naming || settings.naming;
   const level = options.level || settings.level;
   const retries = Number(options.retries ?? settings.retries) || 0;
   const concurrency = Number(options.concurrency ?? settings.concurrency) || 1;
+  // 命名里启用了「流派」段时，即使不记录流派（不写 CSV）也要抓取流派
+  const needGenre = Boolean(options.recordGenre)
+    || (naming.segments || []).some((s) => s.key === 'genre' && s.enabled);
 
   await runPool(songs, concurrency, async (item, i) => {
-    const song = details.get(item.id) || item;
+    const song = details.get(item.id);
     const position = i + 1;
     const rowIndex = item.rowIndex ?? i;
-    const base = { index: position, rowIndex, total, songId: item.id, name: song.name };
+    const base = { index: position, rowIndex, total, songId: item.id, name: song ? song.name : item.name };
+    if (!song) {
+      done += 1;
+      failed += 1;
+      send({ ...base, status: 'failed', message: '歌曲不存在或已下架' });
+      send({ type: 'tick', done, total, failed });
+      return;
+    }
     send({ ...base, status: 'downloading', message: '获取播放地址' });
 
     let lastError = null;
@@ -240,7 +285,7 @@ async function handleCrawl(payload) {
         if (!audio) throw new Error('无音源（无版权 / 下架 / 需付费）');
 
         let genre = { language: '', tags: [] };
-        if (options.recordGenre && song.album.id) {
+        if (needGenre && song.album.id) {
           try {
             const wiki = await client.albumWiki(song.album.id);
             const hit = wiki.get(item.id);
@@ -304,25 +349,47 @@ async function handleCrawl(payload) {
     done += 1;
     if (lastError) {
       failed += 1;
-      send({ ...base, status: 'failed', message: lastError.message === 'COOKIE_INVALID'
-        ? 'Cookie 登录态失效，请更新 Cookie' : lastError.message });
+      // 「无音源」再确认一次登录态，Cookie 失效时按 Cookie 问题处理
+      let error = lastError;
+      if (error.message !== 'COOKIE_INVALID' && /无音源/.test(error.message) && !(await verifyLogin())) {
+        error = new Error('COOKIE_INVALID');
+      }
+      if (error.message === 'COOKIE_INVALID') {
+        cookieFailStreak += 1;
+        send({ ...base, status: 'failed', message: 'Cookie 失效，无播放地址' });
+        if (cookieFailStreak >= 2 && !cookieAborted) {
+          cookieAborted = true;
+          crawlState.cancelled = true;
+          send({ type: 'cookieInvalid', message: '连续两首 Cookie 失效，已暂停爬取' });
+        }
+      } else {
+        cookieFailStreak = 0;
+        send({ ...base, status: 'failed', message: lastError.message });
+      }
+    } else {
+      cookieFailStreak = 0;
     }
     send({ type: 'tick', done, total, failed });
   });
 
   rows.sort((a, b) => a.序号 - b.序号);
-  const csvPath = rows.length ? writeCsv(dir, rows) : '';
-  return { total, done, failed, saved: rows.length, canceled: crawlState.cancelled, csvPath, dir };
+  const csvPath = options.recordGenre && rows.length ? writeCsv(dir, rows) : '';
+  return {
+    total, done, failed, saved: rows.length, canceled: crawlState.cancelled,
+    cookieInvalid: cookieAborted, csvPath, dir,
+  };
 }
 
 function registerIpc() {
   ipcMain.handle('app:init', async () => {
     const ff = await findFfmpeg(settings);
+    const cookieCheck = await checkCookie(settings.cookie);
     return {
       settings,
       ffmpeg: ff,
       appVersion: app.getVersion(),
-      cookieFile: readProjectCookie() ? '已自动读取项目 data/cookies.json' : '',
+      cookieFile: readProjectCookie() ? 'data/cookies.json' : '',
+      cookieCheck,
     };
   });
 
@@ -338,18 +405,14 @@ function registerIpc() {
       : await client.fetchSong(parsed.id);
   });
 
-  ipcMain.handle('cookie:check', async (e, cookie) => {
-    const client = new NcmClient(cookie || settings.cookie);
-    if (!client.cookie) return { ok: false, message: '尚未填写 Cookie' };
-    try {
-      const info = await client.checkLogin();
-      return info.loggedIn
-        ? { ok: true, message: `登录有效：${info.nickname || '已登录'}` }
-        : { ok: false, message: 'Cookie 无效或已过期' };
-    } catch (err) {
-      return { ok: false, message: `检测失败：${err.message}` };
-    }
+  ipcMain.handle('ncm:search', async (e, keyword) => {
+    const text = String(keyword || '').trim();
+    if (!text) throw new Error('请输入歌曲名进行搜索');
+    const client = new NcmClient(settings.cookie);
+    return await client.searchSongs(text);
   });
+
+  ipcMain.handle('cookie:check', (e, cookie) => checkCookie(cookie));
 
   ipcMain.handle('cookie:auto', () => {
     const cookie = readProjectCookie();
@@ -380,6 +443,11 @@ function registerIpc() {
   ipcMain.handle('crawl:cancel', () => {
     crawlState.cancelled = true;
     return { ok: true };
+  });
+
+  ipcMain.handle('crawl:pause', (e, paused) => {
+    crawlState.paused = Boolean(paused);
+    return { paused: crawlState.paused };
   });
 
   ipcMain.handle('ffmpeg:status', async () => findFfmpeg(settings));

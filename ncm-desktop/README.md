@@ -1,89 +1,156 @@
-# 网易云音频助手（ncm-desktop）
+# 网易云音频爬虫（ncm-desktop）
 
-基于 Electron 的网易云音乐歌曲 / 歌单爬取工具，支持批量下载音频、记录歌曲信息为 CSV、m4a 转 mp3。
+基于 Electron 的网易云音乐批量下载桌面工具：粘贴歌曲 / 歌单链接或输入歌名搜索，勾选后批量下载音频，按自定义规则命名，可选转 MP3、记录流派信息到 CSV。
 
-## 技术路线
+![界面](renderer/assets/topbar.png)
 
-- **主进程直接调网易云 JSON 接口**（Node 内置 fetch），不依赖 Python；与仓库中 `src/step4_audio.py`、`genre_testset/src/build_testset.py` 使用的是同一套接口：
-  - 歌单歌曲：`/api/v6/playlist/detail` + `/api/song/detail`
-  - 播放直链：`/api/song/enhance/player/url/v1?level=exhigh&encodeType=aac`（网页点击播放时的实际请求），无直链时回退旧接口 `br=320000`
-  - 语种 / 歌曲类型：`/api/rep/ugc/album/get`（音乐百科 UGC 接口，需登录 Cookie）
-  - 登录检测：`/api/nuser/account/get`
-- **渲染进程** 只做界面，所有网络与文件操作经 `preload` 暴露的 IPC 调用主进程；开启 `contextIsolation`，关闭 `nodeIntegration`。
-- **音频转换** 调用本机 ffmpeg（`-codec:a libmp3lame -b:a Nk`）。未检测到时可用应用内按钮自动下载：优先 npmmirror 的 ffmpeg-static 镜像（单文件 gz，约 29 MB），失败再回退 gyan.dev / GitHub BtbN 整包，安装到 `%APPDATA%/网易云音频助手/ffmpeg/ffmpeg.exe`。
-- **无系统标题栏**：`titleBarStyle: 'hidden'` + `titleBarOverlay`，保留原生最小化/最大化/关闭按钮；顶部深色条仅放 `renderer/assets/topbar.png`（无文字），主体界面沿用网易云音乐网页的浅色配色（白底 + `#c20c0c` 强调色）。
-- **打包**：electron-builder + NSIS（`npm run dist`）。
+## 功能总览
 
-## 运行
+- **多种输入**：歌曲链接（`/#/song?id=`）、歌单链接（`/#/playlist?id=`）、纯 song id；非链接文字自动按歌名 / 歌手 / 专辑搜索。
+- **歌名搜索**：搜索接口每页返回 30 条，显示歌手、专辑、时长；结果为多选且默认不选中，点行选择具体版本，避免误下翻唱 / 现场版。
+- **批量爬取**：并发 1–4、失败重试 0–3、音质标准 / 较高 / 极高 / 无损可选；逐首显示「下载中 / 转换中 / 已保存 / 失败」。
+- **暂停与终止**：爬取中按钮变「暂停」，点击暂停 / 继续；长按 0.6 秒终止（带填充动画），已完成文件保留。
+- **保存路径预选**：「保存路径」按钮与「开始爬取」同行，选好后直接下载，换目录以新路径为准。
+- **自定义命名**：歌手、歌曲名、专辑、流派、时长等信息段可拖动排序、勾选启用，连接符自定义。
+- **Cookie 联动**：启动自动检测登录态；无效时锁定「开始爬取」；爬取中连续两首因 Cookie 失效失败则自动暂停并锁定，直到「检测登录」恢复正常。
+- **CSV 记录**：可选把语种、歌曲类型、英文流派等写入 UTF-8 BOM 的 CSV，字段与仓库 `genre_testset/data/testset_all.csv` 对齐。
+- **音频转换**：默认 m4a → mp3（128/192/256/320 kbps），也可保留原始 m4a；ffmpeg 支持自动下载或手动指定；另提供独立的 m4a 批量转换工具。
 
-```bash
-cd ncm-desktop
-npm install
-npm start
+## 下载安装
+
+从 [Releases](https://github.com/leskervirtuoso404/ncmWS/releases) 下载：
+
+- `ncm-desktop-<version>-setup.exe`：安装版（NSIS，可选择安装目录）；
+- `ncm-desktop-<version>-x64.zip`：免安装版，解压后运行 `网易云音频爬虫.exe`。
+
+应用内不内置 ffmpeg。需要转 MP3 时，在「输出格式」卡片点「下载 ffmpeg」即可（约 29 MB），也可指定本机已有路径。
+
+## 使用流程
+
+1. 在顶部输入框粘贴歌曲 / 歌单链接，或直接输入歌名（如 `晴天`），点「解析 / 搜索」；「一键粘贴」会读取剪贴板并自动判断类型。
+2. 在歌曲列表中勾选要下载的歌曲（歌单默认全选，搜索结果默认不选；点行或「全选」切换）。
+3. 点「保存路径」预选目录（不选则在开始爬取时弹窗选择）。
+4. 点「开始爬取」。状态栏实时显示当前歌曲与总进度，结束后提示成功 / 失败数量与 CSV 路径。
+
+> 「开始爬取」要求 Cookie 检测通过；启动检测失败时按钮为锁定状态，见下文「Cookie」。
+
+## 界面说明
+
+- **顶部**：深色无边框标题栏（保留系统最小化 / 最大化 / 关闭按钮），下方为链接 / 关键词输入区。
+- **左侧歌曲输出块**：歌曲列表与列状态；底部内嵌状态栏，上行为状态说明（左右分割线占位、文字居中），下行为进度条。
+- **右侧设置区**：输出格式、命名设置、歌曲信息、爬取设置、登录 Cookie、格式转换工具。各卡片可折叠，折叠时仅显示关键摘要：
+  - 爬取设置：`极高（m4a） · 并发 2 · 重试 1`
+  - 登录 Cookie：`已登录：昵称（本地 data/cookies.json）` / `Cookie 失效` / `未检测`
+  - 命名设置：当前命名示例
+- **底部**：保存路径提示（按钮上方居中）与「保存路径 / 开始爬取」按钮行。设置区滚动条已隐藏，卡片与按钮等宽。
+
+## 爬取控制
+
+| 状态 | 按钮 | 说明 |
+| --- | --- | --- |
+| 就绪 | 开始爬取 | Cookie 未通过检测或未解析歌曲时不可用 |
+| 爬取中 | 暂停 | 点击暂停：不再领取新任务，正在下载的歌曲会先完成 |
+| 已暂停 | 继续 | 点击恢复；长按约 0.6 秒终止本次爬取 |
+| 终止中 | 继续 | 显示「正在终止爬取（当前歌曲会继续完成）...」 |
+
+暂停等待期间进度不再刷新状态文字，已保存的文件与行状态不受影响。终止后已完成部分保留，并照常写出 CSV（若开启）。
+
+## Cookie
+
+- 支持三种来源：启动时自动读取项目 `data/cookies.json`、粘贴到文本框、从文件导入；内容保存在应用数据目录的 `settings.json`。
+- **启动自动检测**：有效显示「已登录：昵称」，无效显示「Cookie 失效」并锁定「开始爬取」；修改 / 导入 Cookie 后视为未检测，需点「检测登录」重新验证。
+- **失败分类**（批量爬取时逐首判断）：
+  - 歌曲不存在或已下架：解析阶段即提示，不进入下载；
+  - Cookie 失效（获取播放地址失败且登录态探测不通过）：行状态标注「Cookie 失效，无播放地址」，报错提醒后继续下一首；
+  - 其他原因：行状态写明具体错误（如接口 HTTP 状态、网络错误）。
+- **连续失效保护**：连续两首确认是 Cookie 问题即暂停爬取、报错并锁定「开始爬取」，直到设置区「检测登录」显示正常后解锁。
+- 未登录也可下载部分匿名可播放的歌曲，但高音质直链与流派信息通常需要登录 Cookie。
+
+## 命名设置
+
+- 信息段：歌手、歌曲名、专辑、流派、时长；拖动排序，勾选启用，相邻段用连接符连接（默认 ` - `）。
+- 默认命名：`歌手 - 歌曲名`。
+- 「流派」段取网易云专辑音乐百科的英文流派（如 `country`）；启用该段会自动抓取流派，与「记录流派」开关无关（后者只决定是否写 CSV）。
+- 文件名中的非法字符（`\ / : * ? " < > |`）替换为 `_`，重名自动追加 ` (2)`；示例预览实时更新。
+
+## CSV 记录
+
+- 仅当「歌曲信息 → 记录流派」开启时生成；关闭只下载音频。
+- 文件：`爬取记录_YYYYMMDDHHMMSS.csv`，编码 UTF-8 with BOM、CRLF。
+- 表头：
+
+```text
+序号, 歌曲名称, song id, 总时长, 歌手, artist id, 专辑, album id, 语种, 歌曲类型, 歌曲类型_en, genre, 音频文件
 ```
 
-在开发目录运行时，会自动读取上层项目的 `data/cookies.json` 作为默认 Cookie。
+## 输出格式与 ffmpeg
 
-## 功能
+- 默认把下载的 m4a 转为 mp3，码率 128 / 192 / 256 / 320 kbps 可选；关闭「转换为 MP3」则保留原始 m4a。
+- ffmpeg 检测顺序：设置中的自定义路径 → 应用数据目录 → 系统 PATH。
+- 自动下载优先 npmmirror 的 ffmpeg-static 镜像（单文件 gz），失败回退 gyan.dev / GitHub BtbN 整包，安装到 `%APPDATA%/网易云音频爬虫/ffmpeg/ffmpeg.exe`。
+- 「格式转换工具」可单独选择多个 m4a 批量转 mp3，可选转换后删除原文件。
 
-### 输入与解析
+## 技术实现
 
-- 支持歌曲链接、歌单链接、纯 song id；自动区分单曲 / 歌单。
-- 「一键粘贴」读取剪贴板后直接解析。
-- 歌单默认全选，可点行取消/选中（多选），顶部「全选」勾选框可一键全选或取消。
+- Electron 45 + electron-builder；主进程直接调用网易云 JSON 接口（Node 内置 fetch），不依赖 Python。
+- 渲染进程只做界面：开启 `contextIsolation`、关闭 `nodeIntegration`，网络与文件操作均经 `preload` 暴露的 IPC。
+- 无系统标题栏：`titleBarStyle: 'hidden'` + `titleBarOverlay`；主体为网易云音乐风格的浅色界面（白底 + `#c20c0c` 强调色）。
+- 使用接口：
 
-### 爬取
+| 用途 | 接口 |
+| --- | --- |
+| 歌单歌曲 | `/api/v6/playlist/detail` + `/api/song/detail`（批量 200） |
+| 关键词搜索单曲 | `/api/cloudsearch/pc`（`type=1`） |
+| 播放直链 | `/api/song/enhance/player/url/v1?level=exhigh&encodeType=aac`，失败回退 `br=320000` |
+| 流派 / 语种 | `/api/rep/ugc/album/get`（需登录） |
+| 登录检测 | `/api/nuser/account/get` |
 
-- 点击「开始爬取」后选择保存目录；按选中歌曲逐首下载，支持 1–4 并发、失败重试、音质档位（standard/higher/exhigh/lossless）。
-- 默认把下载的 m4a 转为 mp3（码率 128/192/256/320 kbps 可选）；关闭开关则保留原始格式。
-- 每首下载完成后即写入文件，界面逐行显示状态（下载中 / 转换中 / 已保存 / 失败）。
-- 结束时在保存目录生成 CSV：`爬取记录_YYYYMMDDHHMMSS.csv`，字段与 `genre_testset/data/testset_all.csv` 对齐：
-  `序号, 歌曲名称, song id, 总时长, 歌手, artist id, 专辑, album id, 语种, 歌曲类型, 歌曲类型_en, genre, 音频文件`
-  「记录流派」关闭时，语种 / 歌曲类型 / genre 留空。
+## 目录结构
 
-### 命名设置
-
-- 卡片默认折叠，折叠时只显示当前命名方式（如 `歌手 - 歌曲名`），点击标题展开。
-- 信息段：歌手、歌曲名、专辑、流派、时长，可拖动排序、勾选启用，相邻信息段用自定义连接符连接（默认 ` - `）。
-- 文件名非法字符（`\ / : * ? " < > |`）替换为 `_`，重名自动追加 ` (2)`。
-- 示例预览随设置实时更新。
-
-### 格式转换工具
-
-- 卡片默认折叠，点击标题展开。
-- 单独选择 m4a 文件批量转 mp3，可选转换后删除原 m4a。
-
-### Cookie
-
-- 启动时自动尝试读取项目 `data/cookies.json`；也可粘贴、导入文件、点击「检测登录」验证，Cookie 保存在应用数据目录的 `settings.json`。
-
-## 目录
-
-```
+```text
 ncm-desktop/
 ├── electron/
-│   ├── main.js       # 窗口、IPC、爬取流程、CSV 输出
+│   ├── main.js       # 窗口、IPC、爬取与暂停/终止流程、CSV 输出
 │   ├── ncm.js        # 网易云接口封装
 │   ├── ffmpeg.js     # ffmpeg 定位 / 下载 / 转换
 │   └── preload.js    # contextBridge API
 ├── renderer/
 │   ├── assets/
-│   │   ├── topbar.png # 顶部深色条 logo
-│   │   └── logo.png   # 应用图标（256×256，窗口运行时使用）
+│   │   └── topbar.png # 顶部深色条 logo
 │   ├── index.html
 │   ├── style.css
 │   └── renderer.js
 ├── assets/
-│   └── logo.png       # 窗口图标（由上层 logo.png 生成）
+│   └── logo.png       # 窗口图标
 ├── build/
 │   └── icon.ico       # 安装包 / exe 图标（16~256 多尺寸）
 └── package.json
 ```
 
-## 打包
+## 开发与打包
 
 ```bash
-npm run dist
+cd ncm-desktop
+npm install
+npm start          # 开发运行，自动读取上层项目 data/cookies.json
+npm run dist       # 打包 NSIS 安装版 + 免安装 zip
 ```
 
-产物输出到 `release/`（NSIS 安装包）。应用图标取自 `build/icon.ico`（由项目根目录 `logo.png` 生成的多尺寸 ico），窗口与任务栏图标取自 `assets/logo.png`。
+产物输出到 `release/`：
+
+- `ncm-desktop-<version>-setup.exe`
+- `ncm-desktop-<version>-x64.zip`
+
+`productName` 为「网易云音频爬虫」，任务管理器中进程与安装后的 exe 均使用该名称；应用图标来自 `build/icon.ico`，窗口图标来自 `assets/logo.png`。
+
+## 常见问题
+
+- **提示「Cookie 失效」且无法开始爬取**：在「登录 Cookie」卡片更新 Cookie，点「检测登录」；显示「已登录」后按钮自动解锁。
+- **某首歌失败并提示「歌曲不存在或已下架」**：该 song id 在网易云已不可用，换版本或跳过即可。
+- **「未检测到 ffmpeg」**：点「下载 ffmpeg」，或「选择路径」指定本机 `ffmpeg.exe`。
+- **设置 / Cookie 丢失**：从 v0.1.1 起产品名由「网易云音频助手」改为「网易云音频爬虫」，应用数据目录随之变为 `%APPDATA%/网易云音频爬虫/`，旧目录不会自动迁移；项目内 `data/cookies.json` 仍会自动读取。
+
+## 版本记录
+
+- **v0.1.1**：新增歌名搜索、保存路径预选、暂停 / 继续 / 长按终止、启动 Cookie 检测与失效锁定、失败原因分类、可折叠设置卡片、状态栏内嵌进度条；应用更名为「网易云音频爬虫」。
+- **v0.1.0**：首个版本，歌曲 / 歌单批量下载、命名设置、m4a → mp3、CSV 记录与双版本打包。

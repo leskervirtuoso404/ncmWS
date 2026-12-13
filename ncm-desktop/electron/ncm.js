@@ -3,6 +3,7 @@
 /**
  * 网易云音乐接口封装（主进程使用，不依赖 Python）。
  * - 歌单 / 歌曲信息：/api/v6/playlist/detail、/api/song/detail
+ * - 关键词搜索单曲：/api/cloudsearch/pc（type=1）
  * - 播放直链：/api/song/enhance/player/url/v1（网页点击播放时实际请求的接口）
  * - 流派信息：/api/rep/ugc/album/get（音乐百科 UGC 接口，需登录 Cookie）
  */
@@ -14,6 +15,7 @@ const UA =
 
 const PLAYLIST_DETAIL_API = `${BASE}/api/v6/playlist/detail`;
 const SONG_DETAIL_API = `${BASE}/api/song/detail`;
+const SEARCH_API = `${BASE}/api/cloudsearch/pc`;
 const PLAY_URL_API = `${BASE}/api/song/enhance/player/url/v1`;
 const PLAY_URL_API_LEGACY = `${BASE}/api/song/enhance/player/url`;
 const ALBUM_WIKI_API = `${BASE}/api/rep/ugc/album/get`;
@@ -167,6 +169,33 @@ class NcmClient {
     const song = details.get(id);
     if (!song) throw new Error('歌曲不存在或已下架');
     return { type: 'song', id: String(id), name: song.name, total: 1, missing: 0, songs: [song] };
+  }
+
+  /** 按歌曲名 / 歌手 / 专辑关键词搜索单曲，返回本页结果与总数。 */
+  async searchSongs(keyword, limit = 30, offset = 0) {
+    const body = new URLSearchParams({
+      s: keyword,
+      type: '1',
+      limit: String(limit),
+      offset: String(offset),
+      total: 'true',
+      csrf_token: this.csrf,
+    });
+    const res = await fetch(SEARCH_API, {
+      method: 'POST',
+      headers: this.headers({ 'Content-Type': 'application/x-www-form-urlencoded' }),
+      body,
+    });
+    if (!res.ok) throw new Error(`搜索接口返回 HTTP ${res.status}`);
+    const data = await res.json();
+    const result = data.result || {};
+    const songs = (result.songs || []).map(normSong).filter((s) => s.id);
+    return {
+      type: 'search',
+      keyword,
+      total: result.songCount || songs.length,
+      songs,
+    };
   }
 
   /** 播放直链；无音源时返回 null。 */

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'" />
-  <title>网易云音频助手</title>
+  <title>网易云音频爬虫</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -16,11 +16,11 @@
       <section class="card input-card">
         <div class="input-row">
           <input id="urlInput" type="text" spellcheck="false"
-                 placeholder="粘贴网易云歌曲或歌单链接，如 https://music.163.com/#/playlist?id=697173945" />
+                 placeholder="粘贴歌曲 / 歌单链接，或直接输入歌曲名搜索，如 晴天" />
           <button id="pasteBtn" class="ghost">一键粘贴</button>
-          <button id="parseBtn" class="primary">解析</button>
+          <button id="parseBtn" class="primary">解析 / 搜索</button>
         </div>
-        <div id="inputHint" class="hint">支持歌曲链接（/#/song?id=）、歌单链接（/#/playlist?id=）或纯 song id</div>
+        <div id="inputHint" class="hint">支持歌曲链接（/#/song?id=）、歌单链接（/#/playlist?id=）、纯 song id；输入文字则按歌曲名搜索</div>
       </section>
 
       <section class="card result-card">
@@ -45,6 +45,14 @@
               <tr class="empty"><td colspan="6">粘贴链接后点击「解析」查看歌曲列表</td></tr>
             </tbody>
           </table>
+        </div>
+        <div class="statusbar">
+          <div class="status-line">
+            <span class="status-rule"></span>
+            <span id="statusText">就绪</span>
+            <span class="status-rule"></span>
+          </div>
+          <div class="progress"><div id="progressBar"></div></div>
         </div>
       </section>
     </main>
@@ -106,38 +114,44 @@
         </div>
       </section>
 
-      <section class="card">
-        <h3>爬取设置</h3>
-        <div class="grid-2">
-          <div class="field">
-            <label>音质</label>
-            <select id="levelSelect">
-              <option value="standard">标准</option>
-              <option value="higher">较高</option>
-              <option value="exhigh" selected>极高（m4a）</option>
-              <option value="lossless">无损</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>并发数</label>
-            <input id="concurrencyInput" type="number" min="1" max="4" value="2" />
-          </div>
-          <div class="field">
-            <label>失败重试</label>
-            <input id="retriesInput" type="number" min="0" max="3" value="1" />
+      <section class="card collapsible" id="crawlCard">
+        <h3 class="card-head"><span>爬取设置</span><span class="chevron">▾</span></h3>
+        <div class="collapsed-summary" id="crawlSummary"></div>
+        <div class="card-body">
+          <div class="grid-2">
+            <div class="field">
+              <label>音质</label>
+              <select id="levelSelect">
+                <option value="standard">标准</option>
+                <option value="higher">较高</option>
+                <option value="exhigh" selected>极高（m4a）</option>
+                <option value="lossless">无损</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>并发数</label>
+              <input id="concurrencyInput" type="number" min="1" max="4" value="2" />
+            </div>
+            <div class="field">
+              <label>失败重试</label>
+              <input id="retriesInput" type="number" min="0" max="3" value="1" />
+            </div>
           </div>
         </div>
       </section>
 
-      <section class="card">
-        <h3>登录 Cookie</h3>
-        <textarea id="cookieInput" rows="4" spellcheck="false" placeholder="MUSIC_U=...; __csrf=..."></textarea>
-        <div class="cookie-actions">
-          <button id="cookieAutoBtn" class="ghost small">自动读取</button>
-          <button id="cookieImportBtn" class="ghost small">导入文件</button>
-          <button id="cookieCheckBtn" class="ghost small">检测登录</button>
+      <section class="card collapsible" id="cookieCard">
+        <h3 class="card-head"><span>登录 Cookie</span><span class="chevron">▾</span></h3>
+        <div class="collapsed-summary" id="cookieSummary">未检测</div>
+        <div class="card-body">
+          <textarea id="cookieInput" rows="4" spellcheck="false" placeholder="MUSIC_U=...; __csrf=..."></textarea>
+          <div class="cookie-actions">
+            <button id="cookieAutoBtn" class="ghost small">自动读取</button>
+            <button id="cookieImportBtn" class="ghost small">导入文件</button>
+            <button id="cookieCheckBtn" class="ghost small">检测登录</button>
+          </div>
+          <div id="cookieState" class="hint"></div>
         </div>
-        <div id="cookieState" class="hint"></div>
       </section>
 
       <section class="card collapsible" id="convertCard">
@@ -151,15 +165,15 @@
       </section>
       </div>
 
-      <button id="startBtn" class="primary big full">开始爬取</button>
+      <div class="start-block">
+        <div id="dirHint" class="dir-hint">未设置保存路径，开始爬取时选择</div>
+        <div class="start-row">
+          <button id="dirBtn" class="ghost big" title="选择保存路径">保存路径</button>
+          <button id="startBtn" class="primary big" disabled>开始爬取</button>
+        </div>
+      </div>
     </aside>
   </div>
-
-  <footer class="statusbar">
-    <span id="statusText">就绪</span>
-    <div class="progress"><div id="progressBar"></div></div>
-    <button id="cancelBtn" class="ghost small hidden">取消</button>
-  </footer>
 
   <div id="toast" class="toast hidden"></div>
   <script src="renderer.js"></script>
